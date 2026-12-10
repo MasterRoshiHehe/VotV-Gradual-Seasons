@@ -61,7 +61,7 @@
 -- Log: [GradualSeasons] lines in UE4SS.log and %LOCALAPPDATA%\VotV\gradualseasons.log.
 -- Threading (lessons from Haunt): one LoopInGameThreadWithDelay, no timers made inside callbacks, all in pcall.
 
-local VERSION = "1.5.0"
+local VERSION = "1.5.1"
 local base = (os.getenv("LOCALAPPDATA") or ".") .. "\\VotV\\"
 -- 1.5.0 rename (user 2026-12-10): files are gradualseasons_*; settings from seasonweeks_settings.txt are copied over once.
 local SETTINGS = base .. "gradualseasons_settings.txt"
@@ -162,6 +162,14 @@ local TICKS = 0
 local function clock() return TICKS * 0.1 end
 
 local cur = { gm = nil, seen = 0, tries = 0, key = nil, done_load = false, ours = false, quiet = nil }
+-- 1.5.1 (user 2026-12-10: save in winter loaded as vanilla season, winter came ~10 s later): the game calls
+-- Update Season(true) once while loading (mainGamemode ubergraph 209F, after setJolly + Delay 0 + DelayFrames 2,
+-- its only call site). A hook on it tells us the game's pick is done, so we apply ours on the next tick (0.1 s)
+-- instead of waiting SETTLE. The SETTLE wait stays as the fallback when the hook can't be registered.
+local UPDATE_SEASON_FN = "/Game/main/mainGamemode.mainGamemode_C:Update Season"
+local APPLYING = false     -- true while our own apply() runs the game's Update Season
+local PICKED_KEY = nil     -- address of the gamemode whose own load-time Update Season has run
+local hook = { ok = false, tries = 0 }
 
 -- "Current season" row in Haunt's F7 page: one line in gradualseasons_status.txt, rewritten only when it changes.
 local status_text = nil
@@ -512,8 +520,10 @@ local function apply(gm, want)
     local old_on, old_p = gi.gameRules[R_PERM_ON], gi.gameRules[R_PERM]
     local ok, err = pcall(function()
         if want ~= nil then gi.gameRules[R_PERM_ON] = true; gi.gameRules[R_PERM] = want end
+        APPLYING = true
         gm["Update Season"](gm, true)
     end)
+    APPLYING = false
     local okr, errr = pcall(function() gi.gameRules[R_PERM_ON] = old_on; gi.gameRules[R_PERM] = old_p end)
     if not ok then log("Update Season ERROR: " .. tostring(err)) end
     if not okr then log("rule restore ERROR: " .. tostring(errr)) end
@@ -528,11 +538,11 @@ local function step()
     if key ~= cur.key_gm then
         cur = { gm = gm, key_gm = key, seen = clock(), tries = 0, key = nil, done_load = false, ours = false, quiet = nil }
         last_set = {}   -- new world: the game wrote its own snow/season values, forget what we wrote in the old one
-        if gm then log("game world found, waiting " .. SETTLE .. " s for the game's own season pick") end
+        if gm then log("game world found, waiting for the game's own season pick (hook " .. (hook.ok and "on" or "off, " .. SETTLE .. " s wait") .. ")") end
     end
     cur.gm = gm
     if not gm then set_status("no save loaded"); return end
-    if clock() - cur.seen < SETTLE then return end
+    if clock() - cur.seen < SETTLE and PICKED_KEY ~= key then return end
     local slot, gi = gm.save_slot, gm.GameInstance
     if not valid(slot) or not valid(gi) then set_status("no save loaded"); return end
 
@@ -620,6 +630,19 @@ write_menu()
 log("VotV Gradual Seasons " .. VERSION .. " loaded; settings in effect: " .. settings_line())
 
 local next_set, next_step = 0, 0
+local picked_seen = nil
+
+-- Registered from the loop (the class may not be loaded at mod start); up to 10 tries, 2 s apart.
+local function try_hook()
+    if hook.ok or hook.tries >= 10 then return end
+    hook.tries = hook.tries + 1
+    local ok, err = pcall(RegisterHook, UPDATE_SEASON_FN, function(ctx)
+        if APPLYING then return end
+        pcall(function() PICKED_KEY = objkey(ctx:get()) end)
+    end)
+    if ok then hook.ok = true; log("load hook on: season is set right after the game's own load-time pick")
+    elseif hook.tries >= 10 then log("load hook could not be set (" .. tostring(err) .. "), using the " .. SETTLE .. " s wait") end
+end
 LoopInGameThreadWithDelay(100, function()
     TICKS = TICKS + 1
     local ok, err = pcall(function()
@@ -628,7 +651,17 @@ LoopInGameThreadWithDelay(100, function()
             next_set = now + 1
             if load_settings() then log("settings changed: " .. settings_line()); next_step = 0 end
         end
-        if now >= next_step then next_step = now + 2; step() end
+        if PICKED_KEY and PICKED_KEY ~= picked_seen then picked_seen = PICKED_KEY; next_step = 0 end
+        if now >= next_step then
+            next_step = now + 2
+            try_hook()
+            local was = PICKED_KEY and PICKED_KEY == cur.key_gm and not cur.done_load
+            step()
+            if was and cur.done_load and not cur.picked_logged then
+                cur.picked_logged = true
+                log(string.format("season set %.1f s after the world appeared (right after the game's load-time pick)", clock() - cur.seen))
+            end
+        end
         trees_tick(cur.gm, cur.tree_seed or "default", cur.tree_fade)
     end)
     if not ok then log("loop ERROR: " .. tostring(err)) end

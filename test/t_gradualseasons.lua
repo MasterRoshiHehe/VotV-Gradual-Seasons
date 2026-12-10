@@ -57,6 +57,7 @@ gm["Update Season"] = function(self, upd)
     self.currentSeason = rules.enablePermanentSeason_34_91867AC94AFC6F69138000922C46EE6C and rules.permanentSeason_5_25DDA26D4DCFE7B671B7EBB4683CADD8 or REAL
     if self.isChristmas then self.currentSeason = 2 end
     for _, c in ipairs(comps) do if c.StaticMesh == meshes.pine2_summer then c.StaticMesh = meshes[PINE[self.currentSeason]] end end
+    if HOOKFN then local me = self; HOOKFN({ get = function() return setmetatable({}, { __index = me, __newindex = me }) end }) end
 end
 local world = { gm }
 function O:GetAddress() return "addr:" .. self._name end
@@ -81,6 +82,8 @@ StaticFindObject = function(p) if p:find("KismetMaterialLibrary") then return km
 gm.daynightCycle = obj("dnc", { Day = 0, MaxTime = 4500 })
 local loop
 LoopInGameThreadWithDelay = function(ms, f) loop = f end
+-- like UE4SS RegisterHook on a BP function: runs after every call of Update Season (ours too)
+RegisterHook = function(name, fn) if name:find("mainGamemode_C:Update Season", 1, true) then HOOKFN = fn end return 1, 2 end
 
 do local f0 = io.open(tmp .. "/VotV/gradualseasons_settings.txt", "w"); f0:write("enabled=1\nmin_days=7\nmax_days=7\nmidgame=1\n"); f0:close() end
 dofile(MAIN)
@@ -232,6 +235,13 @@ check("reverb winter = noreverb", REVERB.on == "/Game/audio/misc/noreverb.noreve
 slot.savedtime.Z = 21; d4.Day = 1125; run(2.1)
 check("spring: sled not icy", g4.currentSeason == 3 and sled.bottom.physmat == nil)
 check("no loop errors", not logged("ERROR"))
+-- 1.5.1: a new save loads; the game's own load-time Update Season fires the hook -> ours applies within 0.2 s
+check("hook registered", HOOKFN ~= nil and logged("load hook on"))
+local gm3 = setmetatable({}, O); for k, v in pairs(world[1]) do gm3[k] = v end; gm3._name = "mainGamemode_C_2"; gm3.currentSeason = REAL
+world[1] = gm3; slot.savedtime.Z = 14; run(2.1)  -- world seen, game has not picked yet: no change
+check("hook: waits for the game's pick", gm3.currentSeason == REAL)
+c0 = calls; gm3["Update Season"](gm3, true)        -- the game's own load-time pick (vanilla season)
+run(0.2); check("hook: winter right after the game's pick", gm3.currentSeason == 2 and calls == c0 + 2 and logged("right after the game's load-time pick"))
 print = io.write
 io.stdout:write(string.format("%d passed, %d failed\n", pass, fail))
 if fail > 0 then for _, l in ipairs(logs) do io.stderr:write(l) end os.exit(1) end
