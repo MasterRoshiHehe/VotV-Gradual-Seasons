@@ -1,4 +1,4 @@
--- Offline test for SeasonWeeks main.lua with a mocked UE4SS + game. Run: lua5.4 test/t_seasonweeks.lua Scripts/main.lua
+-- Offline test for Gradual Seasons main.lua with a mocked UE4SS + game. Run: lua5.4 test/t_gradualseasons.lua Scripts/main.lua
 local MAIN = arg[1] or "Scripts/main.lua"
 local tmp = os.tmpname(); os.remove(tmp); os.execute("mkdir -p " .. tmp .. "/VotV")
 local pass, fail = 0, 0

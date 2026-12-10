@@ -1,0 +1,65 @@
+# Push a tag like v1.5.0 to build the mod zip and publish a GitHub release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches VERSION in Scripts/main.lua
+        id: ver
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          code=$(sed -n 's/^local VERSION = "\([0-9.]*\)".*/\1/p' Scripts/main.lua)
+          if [ "$ver" != "$code" ]; then echo "Tag $GITHUB_REF_NAME does not match VERSION $code in Scripts/main.lua"; exit 1; fi
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+
+      - name: Run offline tests
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq lua5.4
+          lua5.4 test/t_gradualseasons.lua Scripts/main.lua
+          out=$(lua5.4 test/t_migrate.lua Scripts/main.lua); echo "$out"
+          echo "$out" | grep -q "migrated OK / old menu removed / new menu title OK"
+
+      - name: Build zip
+        run: |
+          ver="${{ steps.ver.outputs.ver }}"
+          mkdir -p dist/GradualSeasons
+          cp -r Scripts enabled.txt README.md LICENSE CHANGELOG.md dist/GradualSeasons/
+          (cd dist && zip -r -X "VotV_GradualSeasons-$ver.zip" GradualSeasons)
+          (cd dist && sha256sum "VotV_GradualSeasons-$ver.zip" > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Write release notes
+        run: |
+          ver="${{ steps.ver.outputs.ver }}"
+          {
+            echo "## What's new"
+            awk -v v="$ver" '$0 ~ "^- " v " " {p=1; sub("^- " v " ", "- "); print; next} p && /^  / {print; next} {p=0}' CHANGELOG.md
+            echo
+            echo "## Install"
+            echo "Needs UE4SS (for example through r2modman's Voices of the Void profile)."
+            echo "1. Download \`VotV_GradualSeasons-$ver.zip\` below."
+            echo "2. Unzip it and put the \`GradualSeasons\` folder into your UE4SS \`Mods\` folder."
+            echo "3. Start the game. With the Haunt mod installed, settings are under **F7 > Gradual Seasons**; otherwise edit \`%LOCALAPPDATA%\\VotV\\gradualseasons_settings.txt\`."
+            echo
+            echo "Pure Lua mod: no .exe, no .dll, no network access. Built with AI assistance (Claude)."
+            echo
+            echo "SHA256: \`$(cut -d' ' -f1 dist/SHA256SUMS.txt)\`"
+          } > notes.md
+          cat notes.md
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="${{ steps.ver.outputs.ver }}"
+          gh release create "$GITHUB_REF_NAME" "dist/VotV_GradualSeasons-$ver.zip" dist/SHA256SUMS.txt \
+            --title "VotV Gradual Seasons $ver" --notes-file notes.md

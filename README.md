@@ -46,7 +46,9 @@ With the Haunt mod installed: press **F7 > Gradual Seasons**. Without it, edit
 ## Install
 
 Requires UE4SS (for example through r2modman's Voices of the Void profile).
-Copy the `Scripts` folder and `enabled.txt` into `<UE4SS Mods folder>\GradualSeasons\`.
+Download `VotV_GradualSeasons-<version>.zip` from [Releases](https://github.com/MasterRoshiHehe/VotV-Gradual-Seasons/releases)
+and put its `GradualSeasons` folder into your UE4SS `Mods` folder (or copy `Scripts` and `enabled.txt` from this repo
+into `<UE4SS Mods folder>\GradualSeasons\`).
 Log: `[GradualSeasons]` lines in UE4SS.log and `%LOCALAPPDATA%\VotV\gradualseasons.log`.
 
 ## How it works
