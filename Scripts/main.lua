@@ -61,7 +61,7 @@
 -- Log: [GradualSeasons] lines in UE4SS.log and %LOCALAPPDATA%\VotV\gradualseasons.log.
 -- Threading (lessons from Haunt): one LoopInGameThreadWithDelay, no timers made inside callbacks, all in pcall.
 
-local VERSION = "1.5.1"
+local VERSION = "1.5.2"
 local base = (os.getenv("LOCALAPPDATA") or ".") .. "\\VotV\\"
 -- 1.5.0 rename (user 2026-12-10): files are gradualseasons_*; settings from seasonweeks_settings.txt are copied over once.
 local SETTINGS = base .. "gradualseasons_settings.txt"
@@ -232,6 +232,24 @@ local function set_scalar(gm, coll, name, v)
     return true
 end
 local function snow_of(se) return se == 2 and 1 or 0 end
+-- 1.5.2 (user 2026-12-11 screenshot: mid winter->spring fade, ground in big white/green triangles that move with the
+-- player): the landscape draws its snow into a runtime virtual texture. The game re-renders it after every snowness
+-- change (mainGamemode updateLandscapeVT: sets snowness 0/1 from currentSeason, then
+-- RuntimeVirtualTextureComponent::Invalidate around the camera). The fade only changed the MPC value, so only freshly
+-- streamed tiles near the player used it. Now: call the game's updateLandscapeVT, put our fade value back, in steps
+-- of VT_STEP snowness.
+local VT_STEP = 0.02
+local function refresh_ground(gm, snow)
+    local last = cur.vt_snow
+    if last and math.abs(last - snow) < VT_STEP and not ((snow == 0 or snow == 1) and last ~= snow) then return end
+    gm:updateLandscapeVT()
+    last_set.snowness = nil
+    set_scalar(gm, "params_mat", "snowness", snow)
+    cur.vt_snow = snow
+    if not last or math.floor(last * 10 + 0.5) ~= math.floor(snow * 10 + 0.5) then
+        log(string.format("ground snow redrawn at snow %.2f", snow))
+    end
+end
 -- Returns snowness, season value and a short text for the fade at fractional day x (0-based), or nil when steady.
 local function fade_values(seed, x)
     local D = S.fade_days
@@ -599,6 +617,8 @@ local function step()
             set_scalar(gm, "params_weather", "season", sea)
         end)
         if not okf and cur.fade_err ~= tostring(ef) then cur.fade_err = tostring(ef); log("fade ERROR: " .. cur.fade_err) end
+        local okg, eg = pcall(refresh_ground, gm, snow)
+        if not okg and cur.vt_err ~= tostring(eg) then cur.vt_err = tostring(eg); log("ground redraw ERROR: " .. cur.vt_err) end
         local oks, sf = pcall(snowfall_now, gm, seed, day + frac, want, last)
         if not oks then if cur.snow_err ~= tostring(sf) then cur.snow_err = tostring(sf); log("snowfall ERROR: " .. cur.snow_err) end; sf = nil end
         if sf then txt = txt and (txt .. "; " .. sf) or sf end

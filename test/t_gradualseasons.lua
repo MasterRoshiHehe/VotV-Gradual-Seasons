@@ -70,12 +70,15 @@ FName = function(n) return n end
 function O:intComs_triggerSnow(v) self.isSnow = v; self.snowCalls = (self.snowCalls or 0) + 1 end
 function O:setRainProperties(on, str, l, d, w) self.isRaining = on; if on then self.rainStrength = str; self.rainDeactivateChance = d end end
 function O:SetActorTickInterval(v) self.tickInterval = v end
+-- game's updateLandscapeVT: snowness 0/1 from currentSeason, then RVT Invalidate (counted)
+VT = 0
+function O:updateLandscapeVT() VT = VT + 1; if MPCV_REF then MPCV_REF.snowness = (self.currentSeason == 2) and 1 or 0 end end
 function O:SetActorTickEnabled(v) self.tickOn = v end
 function O:SetPhysMaterialOverride(m) self.physmat = m end
 leaf = obj("leaf1", { frequency = 1 }); sled = obj("sled1", { bottom = obj("bottom") }); amb = obj("amb1")
 local REVERB = {}
 local gps = obj("gps"); function gps:DeactivateReverbEffect() REVERB.off = true end; function gps:ActivateReverbEffect(c, rv, tag, prio, vol, fade) REVERB.on = rv and rv._name end
-local MPCV = {}
+local MPCV = {}; MPCV_REF = MPCV
 local kml = obj("kml"); function kml:SetScalarParameterValue(ctx, coll, name, v) MPCV[name] = v end
 local oldSFO = StaticFindObject
 StaticFindObject = function(p) if p:find("KismetMaterialLibrary") then return kml end if p:find("GameplayStatics") then return gps end return oldSFO(p) end
@@ -171,8 +174,13 @@ slot.savedtime.Z = 7; g.daynightCycle.Day = 2250; run(2.1)   -- x = 7.5, t=0.75,
 check("fade 75% after boundary", g.currentSeason == 1 and math.abs(MPCV.season - 0.75) < 0.01)
 slot.savedtime.Z = 9; run(2.1); check("steady autumn", MPCV.season == 1 and MPCV.snowness == 0)
 -- autumn->winter: snow fades in
+local vt0 = VT
 slot.savedtime.Z = 13; g.daynightCycle.Day = 1125; run(2.1)  -- x=13.25, start 13 -> t=0.125
 check("snow 12.5% before winter", math.abs(MPCV.snowness - 0.125) < 0.01 and math.abs(MPCV.season - 1.125) < 0.01)
+check("1.5.2 ground redrawn during fade", VT > vt0, VT)
+do local v1 = VT; run(6); check("1.5.2 no redraw without a snow step", VT == v1 and math.abs(MPCV.snowness - 0.125) < 0.01, VT - v1) end
+g.daynightCycle.Day = 1125 + 4500 * 0.05; run(2.1)
+check("1.5.2 redraw after a step keeps fade value", math.abs(MPCV.snowness - 0.15) < 0.01 and logged("ground snow redrawn"), MPCV.snowness)
 check("status shows change", status():find("changing: autumn to winter", 1, true) ~= nil, status())
 -- spring->summer: season jumps at boundary
 slot.savedtime.Z = 27; g.daynightCycle.Day = 3375; run(2.1)  -- x=27.75 t=0.375, still spring
